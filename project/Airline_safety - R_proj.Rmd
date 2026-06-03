@@ -1,0 +1,583 @@
+---
+title: "Wypadki i katastrofy lotnicze w latach 1985-2014 - analiza eksploracyjna"
+author: Sebastian Giełżecki, Julian Ciereszko
+date: 15.06.2025 (ostatnia aktualizacja)
+output: 
+  html_document:
+    toc: true
+    toc_depth: 2
+    toc_float:
+      collapsed: false
+      smooth_scroll: true
+    code_folding: hide
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE)
+
+# podstawowe pakiety wykorzystywane w analizie
+# laduje tutaj, zeby byly w jednym miejscu
+library(tidyverse)
+library(fivethirtyeight)
+library(stringr)
+library(knitr)
+library(kableExtra)
+library(DT)
+```
+
+
+
+# Wprowadzenie
+
+Celem projektu jest analiza danych dotyczących bezpieczeństwa linii lotniczych w latach 1985–2014. Dane pochodzą z pakietu fivethirtyeight i zawierają informacje o liczbie incydentów, wypadków oraz ofiar śmiertelnych dla wielu przewoźników lotniczych z całego świata. Celem analizy jest sprawdzenie, jak zmieniało się bezpieczeństwo w czasie oraz które linie lotnicze odznaczały się największym lub najmniejszym ryzykiem.
+
+
+## Opis zbioru danych
+
+Zbiór danych airline_safety pochodzi z pakietu fivethirtyeight i obejmuje informacje o 56 liniach lotniczych. Dla każdej linii dostępne są dane z dwóch okresów: 1985–1999 oraz 2000–2014. Dane dotyczą liczby incydentów, wypadków śmiertelnych oraz liczby ofiar śmiertelnych.
+
+
+## Obróbka danych
+
+Dane zostały wczytane bezpośrednio z pakietu fivethirtyeight. Zmienna region, która może być pomocna w analizach porównawczych, została zachowana. Nie było potrzeby usuwania braków danych, ponieważ zbiór jest kompletny. W analizach porównywano wartości z dwóch okresów czasowych.
+
+## Wczytanie danych do ramki danych
+
+```{r tabela-opis-kolumn, echo=FALSE}
+
+col_info <- data.frame(
+  Kolumna = colnames(airline_safety),
+  Opis = c(
+    "Nazwa linii lotniczej",
+    "Czy uwzględniono regionalne spółki zależne",
+    "Liczba dostępnych miejsc w przeliczeniu na km tygodniowo",
+    "Liczba incydentów w latach 1985–1999",
+    "Liczba wypadków śmiertelnych w latach 1985–1999",
+    "Liczba ofiar śmiertelnych w latach 1985–1999",
+    "Liczba incydentów w latach 2000–2014",
+    "Liczba wypadków śmiertelnych w latach 2000–2014",
+    "Liczba ofiar śmiertelnych w latach 2000–2014"
+  ),
+  stringsAsFactors = FALSE
+)
+
+kable(col_info, caption = "Opis kolumn zbioru danych airline_safety")
+```
+
+
+## Statystyki podsumowujące
+
+```{r statystyki-podsumowujace-poprawione, echo=FALSE, message=FALSE, warning=FALSE}
+# Dodanie okresu do nazw zmiennych dla przejrzystości
+dane <- airline_safety %>%
+  select(
+    incidents_85_99, fatal_accidents_85_99, fatalities_85_99,
+    incidents_00_14, fatal_accidents_00_14, fatalities_00_14
+  ) %>%
+  rename_with(.cols = everything(), .fn = ~ gsub("_85_99", "_1985_1999", .)) %>%
+  rename_with(.cols = everything(), .fn = ~ gsub("_00_14", "_2000_2014", .))
+
+# Tworzenie długiego formatu danych
+library(janitor)
+library(tidyr)
+library(dplyr)
+
+dane_long <- dane %>%
+  pivot_longer(cols = everything(),
+               names_to = "zmienna",
+               values_to = "wartość") %>%
+  mutate(
+    typ = case_when(
+      grepl("incidents", zmienna) ~ "Incydenty",
+      grepl("fatal_accidents", zmienna) ~ "Wypadki śmiertelne",
+      grepl("fatalities", zmienna) ~ "Ofiary śmiertelne"
+    ),
+    okres = case_when(
+      grepl("1985_1999", zmienna) ~ "1985–1999",
+      grepl("2000_2014", zmienna) ~ "2000–2014"
+    )
+  )
+
+# Obliczenie statystyk
+statystyki <- dane_long %>%
+  group_by(typ, okres) %>%
+  summarise(
+    Min = min(wartość),
+    Max = max(wartość),
+    Średnia = round(mean(wartość), 2),
+    Mediana = median(wartość),
+    `Odch. std.` = round(sd(wartość), 2),
+    .groups = "drop"
+  )
+
+# Tabela
+knitr::kable(statystyki, caption = "Podstawowe statystyki opisowe według rodzaju zdarzeń i okresów")
+```
+
+Na podstawie powyższej tabeli można zauwazyć, że :
+
+1. Średnia liczba incydentów spadła z około 7.2 w latach 1985–1999 do 4.1 w latach 2000–2014. To sugeruje, że ogólne bezpieczeństwo operacyjne linii lotniczych uległo poprawie.
+
+2. Wypadki śmiertelne oraz liczba ofiar również wyraźnie zmalały:
+    średnia liczba wypadków śmiertelnych spadła z ok. 2.18 do 0.66,
+    średnia liczba ofiar spadła z 112 do 55.
+
+3. Odchylenie standardowe w obu okresach jest wysokie — szczególnie dla liczby ofiar — co sugeruje obecność skrajnych przypadków (np. katastrofy z dużą liczbą zabitych), ale większość przypadków była znacznie łagodniejsza.
+
+
+
+# Analiza
+
+Celem analizy jest ocena bezpieczeństwa wybranych linii lotniczych w dwóch okresach: 1985–1999 oraz 2000–2014. Analizowane są dane dotyczące wypadków, katastrof oraz dostępnych miejscokilometrów (ASK – Available Seat Kilometers), pozwalające ocenić względne bezpieczeństwo przewoźników lotniczych.
+
+Przeprowadzona analiza obejmowała następujące zagadnienia:
+
+* analizę czasową
+    * liczby incydentów i katstrof 
+    * udziału katastrof w ogóle incydentów
+    * liczby ofiar śmiertelnych 
+    * średniej liczby ofiar śmiertelnych na katastrofę 
+* analiza linii lotniczych  
+    * liczby incydentów
+    * liczby katastrof
+    * udziału katastrof w ogóle incydentów
+    * liczby ofiar śmiertelnych 
+    * Liczba incydentów i katastrof na 1 bln ASK
+    * Liczba ofiar śmiertelnych na 1 bln ASK
+    
+
+## Analiza czasowa
+
+Celem tej analizy jest porównanie jak kszałtowało się biepieczeństwo transportu lotniczego w dwóch okresach czasu (1985-99 oraz 2000-14), a także sprawdzenie, czy można zaobserwować jakieś wzorce związane z czasem.
+
+
+### Liczba incydentów i katastrof w okresach 
+
+```{r, fig.height=7}
+
+airline_safety %>% 
+    summarise(total_incidents_85_99 = sum(incidents_85_99),
+              total_incidents_00_14 = sum(incidents_00_14), 
+              total_fatal_accidents_85_99 = sum(fatal_accidents_85_99),
+              total_fatal_accidents_00_14 = sum(fatal_accidents_00_14)) %>% 
+    pivot_longer(cols = c(1:4), names_to = "name", values_to = "value") %>%
+    mutate(period = str_sub(name, -5), 
+           type = str_sub(name, 1, str_length(name) - 6),
+           period = recode(period, "85_99" = "1985–1999", "00_14" = "2000–2014"),
+           name = factor(name, levels = c("total_incidents_85_99", 
+                                           "total_incidents_00_14",
+                                           "total_fatal_accidents_85_99",
+                                           "total_fatal_accidents_00_14"))) %>% 
+    ggplot(aes(x = name, y = value)) +
+    geom_col(aes(fill = period), width = 0.8) + 
+    geom_text(aes(label = value), vjust = -0.5) +
+    theme_bw() + 
+    labs(x = "Typ zdarzenia i okres", y = "Liczba", fill = "Okres czasu", 
+          title = "Porównanie incydentów i katastrof wg typu i okresu") + 
+    theme(axis.text.x = element_text(angle = 45, hjust = 1))
+```
+
+Z wykresów można wyczytać znaczny spadek zarówno incydentów jak i katastrof. Warto odnotować że podczas gdy liczba incydentów w okresie 2000-2014 spadła o prawie połowę względem okresu 1985-1999 to liczba katastrof w analogicznym okresie spadła ponad trzykrotnie. 
+
+
+### Udział katastrof w ogóle incydentów w podziale na okresy
+
+Dla pokazania jak kształtowało się bezpieczęństwo transportu lotniczego nie tylko pod względem ilości wypadków ale też ich powagi, za pomocą tabeli przedstawiono jaki procent ogółu incydentów w badanych okresach stanowiły katastrofy.
+
+```{r}
+
+airline_safety %>% 
+    summarise(total_incidents_85_99 = sum(incidents_85_99),
+              total_incidents_00_14 = sum(incidents_00_14), 
+              total_fatal_accidents_85_99 = sum(fatal_accidents_85_99),
+              total_fatal_accidents_00_14 = sum(fatal_accidents_00_14)) %>% 
+    pivot_longer(cols = c(1:4), names_to = "name", values_to = "value") %>%
+    mutate(period = str_sub(name, -5), 
+           type = str_sub(name, 1, str_length(name) - 6),
+           period = recode(period, "85_99" = "1985–1999", "00_14" = "2000–2014")) %>% 
+    group_by(period, type) %>%
+    summarise(value = sum(value), .groups = "drop") %>%
+    pivot_wider(names_from = type, values_from = value) %>% 
+    select(period, total_incidents, total_fatal_accidents) %>% 
+    mutate(Procent_katastrof = 
+               round(100 * total_fatal_accidents / total_incidents, 1)) %>% 
+    kable(caption = "Udział katastrof w liczbie incydentów w podziale na okresy",
+          col.names = c("Okres czasu", "Liczba incydentów", "Liczba katastrof", 
+                        "Procent katastrof"))
+
+```
+
+Z powyższych analiz wynika, że udział katastrof w liczbie incydentów spadł o 14% w latach 2000-2014 względem lat 1985-1999. Oznacza to, że z biegiem lat spada nie tylko liczba ale też odsetek poważnych incydentów lotniczych. 
+
+
+### Liczba ofiar w okresach 
+
+```{r, fig.height=6}
+
+airline_safety %>% 
+    summarise(total_fatalities_85_99 = sum(fatalities_85_99),
+              total_fatalities_00_14 = sum(fatalities_00_14)) %>% 
+    pivot_longer(cols = c(1:2), names_to = "name", values_to = "value") %>% 
+    mutate(period = str_sub(name, -5), 
+           type = str_sub(name, 1, str_length(name) - 6),
+           period = recode(period, "85_99" = "1985–1999", "00_14" = "2000–2014"),
+           name = factor(name, levels = c("total_fatalities_85_99", 
+                                           "total_fatalities_00_14"))) %>% 
+    ggplot(aes(x = name, y = value)) +
+    geom_col(aes(fill = period), width = 0.8) + 
+    geom_text(aes(label = value), vjust = -0.5) +
+    theme_bw() + 
+    labs(x = "", y = "Liczba ofiar", fill = "Okres czasu", 
+          title = "Porównanie ofiar śmiertelnych katastrof w okresach") + 
+    theme(axis.text.x = element_text(angle = 45, hjust = 1))
+   
+```
+
+Możemy zaobserwować spadek ofiar smiertelnych katastrof w latach 2000-2014 aż o połowę, co można uznać za duży sukces w poprawie bezpieczeństwa transportu lotniczego biorąc pod uwagę ciągły wzrost popularności i upowszechninie się tego rodzaju transportu. 
+
+
+### Średnia liczba ofiar śmiertelnych na katatrofę w podziale na okresy
+
+```{r}
+
+airline_safety %>% 
+    summarise(total_fatalities_85_99 = sum(fatalities_85_99),
+              total_fatalities_00_14 = sum(fatalities_00_14), 
+              total_fatal_accidents_85_99 = sum(fatal_accidents_85_99),
+              total_fatal_accidents_00_14 = sum(fatal_accidents_00_14)) %>% 
+    pivot_longer(cols = c(1:4), names_to = "name", values_to = "value") %>%
+    mutate(period = str_sub(name, -5), 
+           type = str_sub(name, 1, str_length(name) - 6),
+           period = recode(period, "85_99" = "1985–1999", "00_14" = "2000–2014")) %>% 
+    group_by(period, type) %>%
+    summarise(value = sum(value), .groups = "drop") %>%
+    pivot_wider(names_from = type, values_from = value) %>% 
+    select(period, total_fatal_accidents, total_fatalities) %>% 
+    mutate(Procent_katastrof = 
+               round(total_fatalities / total_fatal_accidents, 0)) %>% 
+    kable(caption = 
+              "Średnia liczba ofiar śmiertelnych na katastrofę w podziale na okresy",
+          col.names = c("Okres czasu", "Liczba katastrof", 
+                        "Liczba ofiar śmiertelnych", 
+                        "Średnia liczba ofiar śmiertelnych na katastrofę"))
+```
+
+Na podstawie analizy możemy zauważyć ciekawą rzecz: mimo że w latach 2000-2014 liczba katastrof spadła ponad trzykrotnie (z aż 122 do 37) to liczba ofiar śmiertelnych spadła tylko o około połowę, co naturalnie przełożyło się też na wzrost średniej liczby ofiar śmiertelnych na katastrofę. Wynikać to może z coraz większej pojemności współczesnych samolotów.  
+
+
+## Analiza lini lotniczych pod względem bezpieczeństwa 
+
+W tej części analizy porównano wcześniej analizowane dane, ale z uwzględnieneim podziału na linie lotnicze. Celem tej analizy jest sprawdzenie jak kszałtowało się biepieczeństwo poszczególnych lini lotniczych. Na wykresach uwzględnianio też z jakiego okresu czasu (z podziałem takim jak w analizie czasowej) pochodzą przedstawiane dane.
+
+
+### Liczba incydentów z podziałem na linie lotnicze 
+
+```{r, fig.height=10, fig.width=9}
+
+airline_safety %>%
+    select(airline, incidents_85_99, incidents_00_14) %>%
+    mutate(total_incidents = incidents_85_99 + incidents_00_14) %>%  
+    pivot_longer(cols = c(2:3), names_to = "period", values_to = "incidents") %>%
+    mutate(period = recode(period, "incidents_85_99" = "1985–1999",
+                           "incidents_00_14" = "2000–2014")) %>%
+    ggplot(aes(y = reorder(airline, total_incidents), 
+               x = incidents, fill = period)) + 
+    geom_col(width = 0.7, position = position_stack(reverse = TRUE)) +
+    scale_x_continuous(breaks = seq(0, 90, by = 10)) +
+    labs(title = "Liczba incydentów według linii lotniczych i okresów", 
+         x = "Liczba incydentów", y = "Linia lotnicza", fill = "Okres czasu") + 
+    theme_bw()
+
+```
+
+Zdecydowanie największą liczbe incydentów odnotowała linia Aeroflot, z czago większość z nich było w latach 85-99. W czołówce  pod względem incydentów znalazły się też takie linie jak Delta / Northwest, American, United / Continental czy	Ethiopian Airlines.
+
+Warto zauważyć, że większość incydentów miała miejsce w okresie 1985–1999, co widać po większym udziale tego koloru na słupku. Dodadkowo dla większości linii górna część słupka (2000–2014) jest mniejsza niż dolna (1985–1999), co wskazuje na poprawę bezpieczeństwa w tym okresie
+
+
+### Liczba katastrof z podziałem na linie lotnicze
+
+```{r, fig.height=10, fig.width=9}
+
+airline_safety %>%
+    select(airline, fatal_accidents_85_99, fatal_accidents_00_14) %>%
+    mutate(total_fatal_accidents = fatal_accidents_85_99 + fatal_accidents_00_14) %>% 
+    pivot_longer(cols = c(2:3), names_to = "period", values_to = "incidents") %>%
+    mutate(period = recode(period, "fatal_accidents_85_99" = "1985–1999",
+                           "fatal_accidents_00_14" = "2000–2014")) %>%
+    ggplot(aes(y = reorder(airline, total_fatal_accidents), 
+               x = incidents, fill = period)) + 
+    geom_col(width = 0.7, position = position_stack(reverse = TRUE)) +
+    labs(title = "Liczba katastrof według linii lotniczych i okresów", 
+         x = "Liczba katastrof", y = "Linia lotnicza", fill = "Okres czasu") + 
+    theme_bw()
+
+```
+
+Czołówka lini lotniczych pod względem liczby katasrof jest praktycznie taka sama jak w przypadku liczby incydentów jedynie niektóre linie nieznacznie zamieniły się miejscami, ale liderem pod tym względem nadal pozostaje Aeroflot. 
+
+Na tym wykresie jeszcze bardziej zarysowuje się znacznie większy udział katastrof w okresie 1985-1999 dla prawie wszystki lini lotniczych co jest zgodne ze wszcześniejszymi analizami czasowymi.
+
+
+### Udział katastrof w ogóle incydentów 
+
+
+```{r}
+
+airline_safety %>% 
+    mutate(total_incidents = incidents_85_99 + incidents_00_14, 
+           total_fatal_accidents = fatal_accidents_85_99 + fatal_accidents_00_14,
+           procent_katastrof = 
+               round(100 * total_fatal_accidents / total_incidents, 1)) %>%
+    select(airline, total_incidents, total_fatal_accidents, procent_katastrof) %>%
+    arrange(desc(procent_katastrof)) %>% 
+    datatable(colnames = c("Linia lotnicza", "Liczba incydentów", 
+                     "Liczba katastrof", "Procent katastrof"),
+    options = list(
+        pageLength = 30,
+        scrollY = "500px",
+        scrollCollapse = TRUE,
+        ordering = TRUE),
+    rownames = FALSE,
+    caption = htmltools::tags$caption(
+        style = 'caption-side: top; text-align: left;',
+    'Udział katastrof w liczbie incydentów w podziale linie lotnicze'))
+
+```
+
+
+Z danych możemy zaobserwować, wysoki procent udziału katastrof w ogólnej liczbie incydentów wśród lini z małą liczbą incydentów, co jest całkiem naturalnym zjawiskiem i wcale nie musi oznaczać niskiego poziomu bezpieczeństwa w tych liniach lotniczych. 
+
+Pośród lini z więskzą liczbą incydentów warto zwrócić uwagę na wysokie współczynniki takich lini jak China Airlines, Thai Airways (obie mają 50% udziału katastrof), czy też Korean Air oraz Garuda Indonesia - odpowiednio 38.5% oraz 35.7%. Ciekawą rzeczą jest to że wszystkie te linie wywodzą się z krajów azjatyckich. 
+
+Z ciekawych rzeczy linia która była liderem pod względem liczby incydentów jak i liczby katastrof czyli Areofłot ma relatywnie niski współczynnik katastrof do incydentów - 18.3%
+
+
+### Liczba ofiar śmiertelnych z podziałem na linie lotnicze
+
+
+```{r, fig.height=10, fig.width=9}
+
+airline_safety %>%
+    select(airline, fatalities_85_99, fatalities_00_14) %>%
+    mutate(total_fatalities = fatalities_85_99 + fatalities_00_14) %>%  
+    pivot_longer(cols = c(2:3), names_to = "period", values_to = "incidents") %>%
+    mutate(period = recode(period, "fatalities_85_99" = "1985–1999",
+                           "fatalities_00_14" = "2000–2014")) %>%
+    ggplot(aes(y = reorder(airline, total_fatalities), 
+               x = incidents, fill = period)) + 
+    geom_col(width = 0.7, position = position_stack(reverse = TRUE)) +
+    scale_x_continuous(breaks = seq(0, 800, by = 100)) +
+    labs(title = "Liczba ofiar śmiertelnych według linii lotniczych i okresów", 
+         x = "Liczba ofiar śmiertelnych", y = "Linia lotnicza", 
+         fill = "Okres czasu") + 
+    theme_bw()
+
+```
+
+Na wykresie  widoczna jest poprawa bezpieczeństwa po 2000 roku w wielu liniach — liczba ofiar w okresie 2000–2014 jest generalnie niższa, jednak inaczej niż w przypadku incydentów i katastrof nie jest to regułą dla wszystkich lini i ta poprawa względem oresu 1985-1999 nie jest aż tak znacząca. 
+
+Są linie które mają dużą liczbę ofiar w latach 1985-99 a w latach 2000-14 mają tych ofiar zdecydowanie mniej (China Airlines, Delta / Northwest) lub nie mają ich wcale (Japan Airlines, Korean), co możze być sygnałem zanczącej poprawy bezpieczeństwa w tych liniach.
+
+Są też jednak linie w których rozkład jed odwrotny - mała liczba ofiar w latach 1985-99 a względnie duża w latach 2000-14 (Malaysia Airlines, American czy Air France). Są nawet takie linie które dopiero w okresie 2000-2014 miały pierwsze ofiary śmiertelne (Kenya Airways, Gulf Air), jednak co watro podkreślic są to małe linie z wzzględnie niskim ASK. 
+
+
+### Liczba incydentów i katastrof na 1 bln ASK
+
+Dane dotyczące ASK pochodzą z grudnia 2012 roku i zakłda się że liczba ASK na tydzień była stała przez całość badanych okresów. Może to znacząco zaburać wyniki analiz w szczególności dla początkowych z badanych lat, ponieważ w porównaniu do tamtego okresu znacząco zwiększyła się nie tylko liczba połączeń, ich częstotliwość ale też licza dostępnych miejsc w samolotach co przekłada się na zwiększenie wielkości ASK. Dane wykluczam jednak wszystkie linie lotnicze, które nie działały od 1 stycznia 1985 r. i uwzględniają niektóre większe fuzje (np. dane Northwest są łączone z danymi Delta)
+
+W bazie danych znajduja się dane odnośnie ASK na tydzień, liczba incydentów i katastrof odnoaszą się do okrsu 30 lat, więc na potrzeby obliczeń liczba ASK z danych została pomnożona przez ilość tygodni w roku (52) i liczbę badanych lat (30).
+
+Mimo wszystko analia danych dodyczących liczby incydentów i katastrof w podziale na ASK pozwala na lepszą ocenę bezpieczeństwa lini lotniczych ponieważ oprócz porównania samej liczby incydentów czy katastrof uwzględnana jest też liczba operacji poszcególnych lini lotniczych. 
+
+Dla łatwiejszej analizy wyników, kmórki wypełnione są według wartości - kolor żółty oznacza wartości w pobliżu średniej dla danej kolumny, im kolor bardziej czerwony tym wartość odbiega w górę (czyli negatywnie) od średniej, a im bardziej zielony tym wartość odbiega w dół (czyli pozytywnie). 
+
+
+```{r}
+
+data <- airline_safety %>% 
+  mutate(
+    ASK_mld = round(avail_seat_km_per_week / 1e9, 2),
+    ASK_bln = avail_seat_km_per_week / 1e12,
+    total_incidents = incidents_85_99 + incidents_00_14,
+    total_incidents_per_bln_ASK = round(total_incidents / (ASK_bln * 52 * 30), 2),
+    total_fatal_accidents = fatal_accidents_85_99 + fatal_accidents_00_14,
+    total_fatal_accidents_per_bln_ASK = 
+        round(total_fatal_accidents / (ASK_bln * 52 * 30), 2)) %>%
+  select(airline, ASK_mld, total_incidents, total_incidents_per_bln_ASK, 
+         total_fatal_accidents, total_fatal_accidents_per_bln_ASK)
+
+# Funkcja do obliczania kolorów RGB w zależności od pozycji względem średniej
+get_heat_color <- function(val, col) {
+  col_mean <- mean(col, na.rm = TRUE)
+  col_min <- min(col, na.rm = TRUE)
+  col_max <- max(col, na.rm = TRUE)
+  
+# Argumenty do zmniejszania jasności kolorów
+  base_color_min <- 100 
+  base_color_max <- 255 
+
+  if (val < col_mean) {
+    ratio <- (val - col_min) / (col_mean - col_min + 1e-6)
+    red <- base_color_min + (base_color_max - base_color_min) * ratio 
+    green <- base_color_max 
+    blue <- 0 
+  } else if (val > col_mean) {
+    ratio <- (val - col_mean) / (col_max - col_mean + 1e-6)
+    red <- base_color_max 
+    green <- base_color_max - (base_color_max - base_color_min) * ratio 
+    blue <- 0 
+  } else {
+    red <- base_color_max
+    green <- base_color_max
+    blue <- 0
+  }
+
+  rgb(red, green, blue, maxColorValue = 255)
+}
+
+# Zamiana kolumny na heatmapę 
+colorize_column <- function(vec) {
+  sapply(vec, function(x) {
+    bg_color <- get_heat_color(x, vec)
+    cell_spec(x, background = bg_color)
+  })
+}
+
+# Zastosowanie kolorowania
+data_colored <- data %>%
+  mutate(
+    total_incidents = colorize_column(total_incidents),
+    total_incidents_per_bln_ASK = colorize_column(total_incidents_per_bln_ASK),
+    total_fatal_accidents = colorize_column(total_fatal_accidents),
+    total_fatal_accidents_per_bln_ASK = colorize_column(total_fatal_accidents_per_bln_ASK)
+  ) %>%
+  arrange(desc(ASK_mld))
+
+# Zastosowanie interaktywnej tabeli
+datatable(data_colored, escape = FALSE, rownames = FALSE,
+  options = list(
+      scrollY = "500px", 
+      pageLength = 30, 
+      scrollCollapse = TRUE, 
+      ordering = TRUE),
+  colnames = c("Linia lotnicza", "ASK na tydzień (w mld)", 
+               "Liczba incydentów", "Incydenty na 1 bln ASK", 
+               "Liczba katastrof", "Katastrofy na 1 bln ASK"),
+  caption = htmltools::tags$caption(style = 'caption-side: top; text-align: left;',
+    'Liczba incydentów i katastrof na 1 bln ASK w podziale na linie lotnicze'))
+```
+
+
+Z analiz możemy wyczytać, że linią z największą liczbą incydentów na 1 bln ASK jest Areofłot (43.89). Niewiele niższe współczynniki mają też linie Ethiopian Airlines i Pakistan International (odpowiednio 39.36 i 33.1), pozostałe linie mają te współczynniki poniżej 18. Co warte uwagi w czołówce jest dużo lini z małą liczbą ASK - poniżej 1 mld (oprócz Areofłot-u). Dla porównania linie z większą liczbą ASK które mają wysoki współczynnik incydentów na ASK to US Airways / America West (7.05) czy TAM (6.37) i ich współczynniki są zdecydowanie niższe niż lini które były na czele tego rankingu. 
+
+Z kolei jeśli chodzi o liczbę katasrtof na 1 bln ASK różnice między najgorszymi liniami a średnimi wartościami nie są tak duże. Najgorsze linie podobnie jak przy liczbie incydentów na ASK to Pakistan International, Ethiopian Airlines i Aeroflot mają współczynniki odpowiednio 9.2, 9.18 i 8.03. Podobnie jak w poprzednio w czołówce (poza oczywiście Areofłot-em) dominuja linie z małym ASK. Z dużych lini najgorzej wypadają US Airways / America West (2.35) i TAM (2.12). 
+
+
+### Liczba ofiar śmiertelnych na 1 bln ASK
+
+Analogicznie jak w poprzedniej analizie liczba ASK została pomnożona przez ilość tygodni w roku (52) i liczbę badanych lat (30).
+
+
+```{r}
+
+data <-airline_safety %>% 
+    mutate(ASK_mld = round(avail_seat_km_per_week / 1e9, 2),
+           ASK_bln = avail_seat_km_per_week / 1e12,
+           total_fatalities = fatalities_85_99 + fatalities_00_14,
+           total_fatalities_per_bln_ASK = 
+               round(total_fatalities / (ASK_bln * 52 * 30), 2)) %>%
+    select(airline, ASK_mld, total_fatalities, total_fatalities_per_bln_ASK) 
+    
+# Funkcja do obliczania kolorów RGB w zależności od pozycji względem średniej
+get_heat_color <- function(val, col) {
+  col_mean <- mean(col, na.rm = TRUE)
+  col_min <- min(col, na.rm = TRUE)
+  col_max <- max(col, na.rm = TRUE)
+  
+# Funkcja do zmniejszania jasności kolorów
+  base_color_min <- 100 
+  base_color_max <- 255 
+
+  if (val < col_mean) {
+    ratio <- (val - col_min) / (col_mean - col_min + 1e-6)
+    red <- base_color_min + (base_color_max - base_color_min) * ratio 
+    green <- base_color_max 
+    blue <- 0 
+  } else if (val > col_mean) {
+    ratio <- (val - col_mean) / (col_max - col_mean + 1e-6)
+    red <- base_color_max 
+    green <- base_color_max - (base_color_max - base_color_min) * ratio 
+    blue <- 0 
+  } else {
+    red <- base_color_max
+    green <- base_color_max
+    blue <- 0
+  }
+
+  rgb(red, green, blue, maxColorValue = 255)
+}
+
+# Zamiana kolumny na heatmapę 
+colorize_column <- function(vec) {
+  sapply(vec, function(x) {
+    bg_color <- get_heat_color(x, vec)
+    cell_spec(x, background = bg_color)
+  })
+}
+
+# Zastosowanie kolorowania
+data_colored <- data %>%
+  mutate(
+   total_fatalities = colorize_column(total_fatalities),
+    total_fatalities_per_bln_ASK = colorize_column(total_fatalities_per_bln_ASK)) %>% 
+    arrange(desc(ASK_mld))
+
+# Wyświetlenie tabeli
+datatable(data_colored, escape = FALSE, rownames = FALSE,
+  options = list(
+      scrollY = "500px", 
+      pageLength = 30, 
+      scrollCollapse = TRUE, 
+      ordering = TRUE),
+  colnames = c("Linia lotnicza", "ASK na tydzień (w mld)", "Liczba ofiar śmiertelnych",
+               "Liczba ofiar śmiertelnych na 1 bln ASK"),
+  caption = htmltools::tags$caption(style = 'caption-side: top; text-align: left;',
+    'Liczba ofiar śmiertelnych na 1 bln ASK w podziale linie lotnicze'))
+
+
+```
+
+Z tabeli można wyczytać że najgorszymi liniami pod względem liczby ofiar śmiertelnych na 1 bln ASK są Kenya Airways (653.93), China Airlines (599.08), Avianca (521.64) i Pakistan International (514.93). Są to linie o małej liczbie ASK (tylko China Airlines ma ASK powyżej 0.5). Poza tymi liniami reszta ma współczynniki ofiar na 1 bln ASK poniżej 360.
+
+Podobnie jak wprzypadku incydentów i katastrof w podziale na ASK wśród najgorszych wyników są przede wszystkim mniejsze linie. Pośród lini z ASK powyzej 1 mld najgorzej wypadły Malaysia Airlines (352.23) i Japan Airlines (211.75).
+
+
+
+# Wnioski
+
+1. Analiza czasowa wskazuje, że w latach 2000-2014 nastąpił znaczy spadek liczby incydentów, katastrof i ofiar śmiertelnych w katastrofach względem lat 1985-1999, co oznacza że bezpieczeństwo transportu lotniczego z biegiem lat poprawiło się. Do wyciągniecia bardziej szczegółowych wniosków o tym jak kszałtowało się bezpieczeństwo na przestrzeni lat konieczne byłoby podzielenie zebranych danych na większą ilość okresów czasu. 
+2. Na podstawie analizy czasowej można też zauwazyć że w latach 1985-1999 było względnie dużo incydentów, katastrof i ofiar śmiertelnych co może wynikać z wczesnego etapu rozwoju całej branży transportu lotniczego. 
+3. Linią lotniczą, która wyróżniła się najbardziej negatywnie pod względem bezpieczeństwa na podstawie analizowanych danych jest rosyjski Areofłot, który miał największe wartości pod względem liczby incydentów, liczby katastrof, liczby incydentów na 1 bln ASK, a pod względem liczby katstrof na 1 bln ASK był trzeci. Jedynym pozytywnym sygnałem jest względnie niska liczba ofiar śmiertelnych (również w przeliczeniu na ASK) w katastrofach tej lini, jednak może to być wynikiem specyfiki działalności lini, która w dużej mierze skupia się na obsłudze połączeń wewnątrzkrajowych, jednak ze względu na dużą powierzchnie tyretorium osiąga ona równiez wysoki współczynnik ASK. 
+4. Linie o największej dostępnej liczbie miejscokilometrów (ASK) niekoniecznie cechują się większą liczbą incydentów, katastrof i ofiar śmiertelnych (Lufthansa, Southwest Airlines, British Airways) – sugeruje to wyższy poziom bezpieczeństwa w większych liniach. Dodatkowo argumentem przemawiającym za wyższym poziomem bezpieczeńtwa w większych liniach lotniczych jest fakt, że w wszystkich analizach uwzględniających ASK wśród najgorzej wypadających lini dominowały głównie te z małą liczbą ASK.  
+5. Analiza incydentów i katastrof w przeliczeniu na 1 bln ASK dostarcza bardziej sprawiedliwego porównania między liniami o różnej skali działalności, jednak z racji że informacjie na temat wiekości ASK pochodzą na podstawie danych z 2012 roku może to znacząco zaburzać wyniki analiz i nie oddawać jak na przestrzeni lat kształtowało się bezpieczeństwo tych lini lotniczych.
+
+
+# Co dalej?
+
+Dalsze analizy mogłyby uwzględnić np.:
+
+* uwzględnienie w analizie zamożności państw w których siedzibę mają poszczególne linie lotnicze ,
+* sprawdzenie faktycznego okresu działalności lini lotniczych, gdyż mogłoby to zaburzać niektóre statystyki,
+* uwzględnienie w anializach dokładniejszych danych na temat ASK, co najmiej uśrednionych wartości dla każdego badanego okresu, 
+* analizę danych odnośnie lini lotniczych z podziałem na ich wielkość (np na podstawie ASK) i region w którym głównie operują lub w którym są zarejestrowane.
+
+
+### Źródła danych i wykorzystane pomoce:
+
+* https://fivethirtyeight.com/features/should-travelers-avoid-flying-airlines-that-have-had-crashes-in-the-past/ 
+* https://asn.flightsafety.org/ 
+* https://chatgpt.com
+* https://airlinegeeks.com/2015/12/28/airline-metrics-available-seat-kilometers/
+
+
